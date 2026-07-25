@@ -30,7 +30,7 @@ Docker 経由で使う場合は `Taskfile.yml` の `task build` / `task exec` �
 | `Dockerfile`, `docker-compose.yml` | 開発用コンテナ定義 (Alpine + zsh + nvim + Ruby) |
 | `.dotter/global.toml` | dotter のリンク定義 (全 OS 共通 + `linux` パッケージ) |
 | `.dotter/local.toml` | ホスト毎の有効パッケージ指定 (`default`, `linux` など) |
-| `.scripts/` | PATH に追加するユーティリティスクリプト (`gh-prw`, `ghurl`, `gwa`/`gwr` (worktree 作成/削除), `ide`, `ruby-dev-tool`, `setup-xremap`, `setup-fingerprint`, `fix-fingerprint` (ウェッジした指紋センサーを USB リセットで復旧)) |
+| `.scripts/` | PATH に追加するユーティリティスクリプト (`gh-prw`, `ghurl`, `gwa`/`gwr` (worktree 作成/削除), `ide`, `ruby-dev-tool`, `setup-xremap`, `setup-fingerprint`, `fix-fingerprint` (ウェッジした指紋センサーを USB リセットで復旧。`--if-wedged` は先にプローブし無反応時のみリセットするモードで、`setup-fingerprint` が入れる `fingerprint-resume-check.service` が resume 毎に呼ぶ)) |
 | `.claude/settings.local.json` | このリポジトリ専用の Claude Code 設定 |
 
 ### settings/ 配下

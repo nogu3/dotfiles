@@ -36,6 +36,33 @@ sudo systemctl enable open-fprintd-resume.service open-fprintd-suspend.service
 # gentle open-fprintd-resume.py is enough; killing the hotfix fixes resume.
 sudo systemctl disable --now python3-validity-suspend-hotfix.service 2>/dev/null || true
 
+# ...but the sensor does sometimes come back from suspend wedged: the driver
+# keeps logging `>cmd>` with no reply and no exception, so nothing restarts it
+# and fingerprint silently stops working until a manual USB reset. Install our
+# own resume unit on the same triggers as the hotfix. The difference that makes
+# it safe is that it PROBES first (see fix-fingerprint --if-wedged) and only
+# resets a sensor that is actually unresponsive — a healthy resume touches
+# nothing, so fprintd still has a device when the lock screen asks.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+sudo tee /etc/systemd/system/fingerprint-resume-check.service > /dev/null << EOF
+[Unit]
+Description=Re-init the fingerprint sensor after resume if it is wedged
+After=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+After=open-fprintd-resume.service python3-validity.service
+
+[Service]
+Type=oneshot
+# Worst case is ~50s (settle + probe + reset + two confirm probes); the 90s
+# default would be cut close enough to risk a kill mid-unbind.
+TimeoutStartSec=180
+ExecStart=$SCRIPT_DIR/fix-fingerprint --if-wedged $(id -un)
+
+[Install]
+WantedBy=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+EOF
+sudo systemctl daemon-reload
+sudo systemctl enable fingerprint-resume-check.service
+
 # Idempotently insert pam_fprintd as 'sufficient' before the first auth line.
 # 'sufficient' => fingerprint success passes; failure/timeout falls through to
 # password. No lockout risk.
@@ -93,4 +120,6 @@ echo "  fprintd-enroll -f right-middle-finger   # same physical finger, new angl
 echo "  fprintd-verify                          # 'Match!' confirms it works"
 echo ""
 echo "Lock screen (Meta+L) offers fingerprint automatically once enrolled."
-echo "If the sensor freezes after suspend: sudo systemctl restart python3-validity"
+echo ""
+echo "A sensor wedged by suspend is repaired automatically on the next resume"
+echo "(fingerprint-resume-check.service). To repair one by hand: fix-fingerprint"

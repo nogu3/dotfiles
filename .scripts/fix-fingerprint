@@ -4,10 +4,23 @@
 # Symptom: fprintd never matches / enrollment stalls, and
 #   journalctl -u python3-validity.service
 # shows `USBTimeoutError: [Errno 110]` in a crash loop, or `Unexpected TLS
-# version` on enroll/verify. This happens when the driver detaches (a service
-# restart, a resume from suspend) and the sensor firmware is left in a state
-# where re-init times out. A USB-level reset (unbind/bind) un-wedges it; the
-# fresh open then re-does the TLS handshake. Requires sudo.
+# version` on enroll/verify -- or, most commonly after a resume, nothing at all:
+# the driver logs `>cmd>` and the matching `<cmd<` reply never arrives, with no
+# exception raised. This happens when the driver detaches (a service restart, a
+# resume from suspend) and the sensor firmware is left in a state where re-init
+# times out. A USB-level reset (unbind/bind) un-wedges it; the fresh open then
+# re-does the TLS handshake.
+#
+# Usage:
+#   fix-fingerprint                     reset now (interactive; asks for sudo)
+#   fix-fingerprint --if-wedged [USER]  probe first, reset only if unresponsive
+#
+# --if-wedged is what the resume unit installed by setup-fingerprint runs. It
+# must stay a no-op on a healthy sensor: the reset makes the device disappear
+# from fprintd for ~10s, and the KDE lock screen asks for devices only once per
+# resume -- so an unconditional reset would cost fingerprint unlock after every
+# lid close. That is also why the upstream python3-validity-suspend-hotfix
+# (which hard-restarts the driver on every resume) stays disabled.
 set -e
 
 if [[ "$(uname -s)" != "Linux" ]]; then
@@ -16,6 +29,47 @@ if [[ "$(uname -s)" != "Linux" ]]; then
 fi
 
 SENSOR_ID="06cb:009a"
+PROBE_TIMEOUT=10
+IF_WEDGED=0
+PROBE_USER=""
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --if-wedged) IF_WEDGED=1 ;;
+        -h|--help)
+            echo "usage: fix-fingerprint [--if-wedged] [USER]"
+            exit 0
+            ;;
+        -*) echo "unknown option: $1" >&2; exit 2 ;;
+        *)  PROBE_USER="$1" ;;
+    esac
+    shift
+done
+
+# systemd runs this as root, a human runs it as themselves. One shell either
+# way, so an interactive run asks for the password at most once.
+run_root() {
+    if [[ $EUID -eq 0 ]]; then
+        sh -c "$1"
+    else
+        sudo sh -c "$1"
+    fi
+}
+
+# fprintd-list needs a username -- it probes by reading that user's enrolled
+# fingers. Under systemd there is no invoking user, hence the fallbacks.
+resolve_user() {
+    if [[ -n "$PROBE_USER" ]]; then echo "$PROBE_USER"; return; fi
+    if [[ $EUID -ne 0 ]]; then id -un; return; fi
+    if [[ -n "${SUDO_USER:-}" ]]; then echo "$SUDO_USER"; return; fi
+    getent passwd | awk -F: '$3 >= 1000 && $3 < 65534 { print $1; exit }'
+}
+
+# The whole discriminator: a healthy sensor answers in well under a second, a
+# wedged one swallows the command and never replies.
+sensor_responds() {
+    timeout "$PROBE_TIMEOUT" fprintd-list "$1" > /dev/null 2>&1
+}
 
 # Find the sensor's sysfs bus path (e.g. "1-9") by matching idVendor/idProduct.
 # The path is stable per physical port but the USB device number is not, so we
@@ -33,17 +87,35 @@ find_port() {
     return 1
 }
 
-echo "[1/4] Locating sensor $SENSOR_ID..."
+USER_TO_PROBE="$(resolve_user)"
+
+if [[ $IF_WEDGED -eq 1 ]]; then
+    echo "[0/5] Probing the sensor (as $USER_TO_PROBE)..."
+    if [[ -z "$USER_TO_PROBE" ]]; then
+        echo "  No user to probe with. Pass one as an argument."
+        exit 2
+    fi
+    # Give open-fprintd-resume.service time to finish its own resume handshake
+    # first, so we judge the state it leaves behind rather than racing it.
+    sleep 5
+    if sensor_responds "$USER_TO_PROBE"; then
+        echo "  Sensor answered. Nothing to do."
+        exit 0
+    fi
+    echo "  No answer within ${PROBE_TIMEOUT}s: sensor is wedged. Resetting."
+fi
+
+echo "[1/5] Locating sensor $SENSOR_ID..."
 PORT="$(find_port)" || {
     echo "  Synaptics $SENSOR_ID not found on USB. Aborting."
     exit 1
 }
 echo "  Found at USB port $PORT."
 
-# One sudo shell so the password is asked once. Stop the driver first so it is
-# not holding the device, then unbind/bind to force re-enumeration, then start.
-echo "[2/4] Resetting USB device and restarting driver (needs sudo)..."
-sudo sh -c "
+# Stop the driver first so it is not holding the device, then unbind/bind to
+# force re-enumeration, then start.
+echo "[2/5] Resetting USB device and restarting driver..."
+run_root "
     systemctl stop python3-validity.service
     echo -n '$PORT' > /sys/bus/usb/drivers/usb/unbind
     sleep 2
@@ -52,18 +124,30 @@ sudo sh -c "
     systemctl start python3-validity.service
 "
 
-echo "[3/4] Waiting for the driver to initialize..."
+echo "[3/5] Waiting for the driver to initialize..."
 sleep 4
 
-echo "[4/4] Checking for init timeouts..."
+echo "[4/5] Checking for init timeouts..."
 if journalctl -u python3-validity.service --since "20 sec ago" --no-pager 2>/dev/null \
      | grep -q "USBTimeoutError"; then
     echo "  STILL timing out. The sensor may need a full power-off (not a warm"
     echo "  reboot — that does not cut USB power). Shut down, power on, retry."
     exit 1
 fi
-echo "  OK: sensor initialized without USB timeout."
+echo "  No USB timeout during init."
+
+echo "[5/5] Confirming the sensor answers..."
+if [[ -z "$USER_TO_PROBE" ]]; then
+    echo "  Skipped (no user to probe with)."
+# Tried twice on purpose: the first open after a reset can still hit a stale
+# TLS session ("Unexpected TLS version"), and the retry re-establishes it.
+elif sensor_responds "$USER_TO_PROBE" || sensor_responds "$USER_TO_PROBE"; then
+    echo "  OK: sensor answered."
+else
+    echo "  Sensor still silent. The sensor may need a full power-off (not a"
+    echo "  warm reboot — that does not cut USB power). Shut down, power on."
+    exit 1
+fi
+
 echo ""
-echo "Verify it works:  fprintd-verify"
-echo "If enroll/verify hits 'Unexpected TLS version' once, just run it again —"
-echo "the retry re-establishes the TLS session."
+echo "Verify a real scan with:  fprintd-verify"
