@@ -3,7 +3,10 @@ virtual_modifiers:
   - CapsLock
 # key to key
 modmap:
+  # Keyball はファームウェアで完結しており、二重変換で Enter や ; が壊れるため除外
   - name: Global
+    device: &not_keyball
+      not: Keyball
     remap:
       CapsLock:
         held: Ctrl_L
@@ -18,6 +21,13 @@ modmap:
         held: Alt_L
         alone: Muhenkan
       Semicolon: Enter
+  # Keyball の KC_LNG1 / KC_LNG2 は Hangeul / Hanja として届き、fcitx5 が反応しないため
+  - name: Keyball IME
+    device:
+      only: Keyball
+    remap:
+      Hangeul: Henkan
+      Hanja: Muhenkan
 
 # key combination to key combination
 keymap:
@@ -25,7 +35,23 @@ keymap:
     remap:
       Ctrl-Alt-t:
         launch: ["/usr/bin/wezterm"]
+  - name: Slack
+    remap:
+      Alt-Enter: Ctrl_L-Enter
+  # Keyball は Windows 流のショートカットを送るため
+  - name: Keyball Window
+    device:
+      only: Keyball
+    exact_match: true
+    remap:
+      Shift-Super-Left: Super-Left
+      Shift-Super-Right: Super-Right
+      Super-Up: Super-PageUp
+      # Keyball のロックキーは Ctrl+Shift+R として届くため
+      Ctrl-Shift-r:
+        launch: ["/usr/bin/loginctl", "lock-session"]
   - name: Global
+    device: *not_keyball
     remap:
       Alt-w: Alt-tab
       CapsLock-i: Up
@@ -34,7 +60,5 @@ keymap:
       CapsLock-l: Right
       Ctrl_L-Enter: Semicolon
       Shift-Enter: Shift-Semicolon
-      # for slack
-      Alt-Enter: Ctrl_L-Enter
       Ctrl-CapsLock-j: Home
       Ctrl-CapsLock-l: End
