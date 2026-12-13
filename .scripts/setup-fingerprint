@@ -20,6 +20,25 @@ fi
 echo "  Found Synaptics $SENSOR_ID."
 
 echo "[1/4] Installing driver from AUR (pulls open-fprintd, fprintd-clients)..."
+# The driver keeps its calibration in /run, so every boot recalibrates --
+# suspected (not proven) cause of matching well right after enrolling and then
+# degrading. Persist just that file; the rest of the directory (restart backoff) should stay volatile.
+# Must precede the install: the package starts the driver, which calibrates.
+# To force a recalibration: delete the file, run fix-fingerprint, re-enroll.
+sudo tee /etc/tmpfiles.d/python-validity-calib.conf > /dev/null << 'EOF'
+d  /var/lib/python-validity 0700 root root -
+d  /run/python-validity 0755 root root -
+L+ /run/python-validity/calib-data.bin - - - - /var/lib/python-validity/calib-data.bin
+EOF
+sudo systemd-tmpfiles --create /etc/tmpfiles.d/python-validity-calib.conf
+
+# Stock fprintd conflicts with fprintd-clients and owns the D-Bus name
+# open-fprintd needs; a running instance outlives its package, so stop it too.
+# fprintd-clients ships its own fprintd.service, hence the mask.
+if pacman -Qq fprintd > /dev/null 2>&1; then sudo pacman -R fprintd; fi
+sudo systemctl stop fprintd.service 2>/dev/null || true
+sudo systemctl mask fprintd.service
+
 paru -S --needed python-validity
 
 echo "[2/4] Enabling systemd services..."
