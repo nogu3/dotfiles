@@ -24,6 +24,15 @@ rows = [
   [{ token = "$usage_7d", fg = "#9ccfd8" }],
 ]
 
+# Agents 行: Claude は会話の題名 (Claude Code が端末タイトルに自動で付ける) を 1 行目に出す。
+# デフォルトの workspace / tab だけだと、同じリポジトリのセッションを見分けられないため
+[ui.sidebar.agents.rows_by_agent]
+# 題名を明るく太字、workspace / tab を灰色にして、題名のほうを目立たせる
+claude = [
+  ["state_icon", { token = "terminal_title_stripped", fg = "#cdd6f4", bold = true, dim = false }],
+  [{ token = "workspace", fg = "#7f849c", bold = false }, { token = "tab", fg = "#7f849c", bold = false }],
+]
+
 [experimental]
 # フル再起動後にペインの画面内容 (スクロールバック) を復元する。
 # 内容は ~/.config/herdr/session-history.json に平文保存されるため
